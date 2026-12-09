@@ -4,10 +4,12 @@ An escape room game built around fine motor control. Search each room of a house
 
 Hidden is designed for touch on iPad, and also runs on any computer with a mouse or touch screen.
 
-| | |
-|---|---|
-| ![Title screen](docs/screenshots/title.png) | ![House map](docs/screenshots/house.png) |
-| ![The study](docs/screenshots/study.png) | ![Record player mini-game](docs/screenshots/record.png) |
+<p align="center">
+  <img src="docs/screenshots/title.png" alt="Title screen" width="49%">
+  <img src="docs/screenshots/house.png" alt="House map" width="49%">
+  <img src="docs/screenshots/study.png" alt="The study" width="49%">
+  <img src="docs/screenshots/record.png" alt="Record player mini-game" width="49%">
+</p>
 
 ## Contents
 - [Getting Started](#getting-started)
