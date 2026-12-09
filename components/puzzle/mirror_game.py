@@ -1,50 +1,37 @@
 import pygame
-import sys
-import os
+import math
 import random
 
+from general.engine import Scene, pointer, target_scale, font, load_image
+
 # --- CONFIGURATION ---
-WIDTH, HEIGHT = 800, 1000 
-FPS = 60
-MARGIN_1_5_INCH = 144  
+WIDTH, HEIGHT = 800, 1000
+MARGIN_1_5_INCH = 144
 
-class MirrorRoom:
-    def __init__(self, screen):
-        self.screen = screen
-        self.done = False
+# Difficulty: smaller cloth and more smudges as the rooms get harder
+BRUSH_SIZE = {1: 30, 2: 25, 3: 21, 4: 18}
+SMUDGES = {1: 7, 2: 9, 3: 11, 4: 13}
+
+
+class MirrorRoom(Scene):
+    size = (WIDTH, HEIGHT)
+
+    def __init__(self, difficulty=1):
+        super().__init__()
+        self.difficulty = difficulty
+        self.won = False
         self.game_cleared = False
-        self.device = "Computer"
-        self.brush_size = 25
-        
-        # --- ROBUST PATH LOADING ---
-        # 1. Get the directory where THIS file is saved
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        
-        # 2. Try to find 'assets' in the current folder OR one folder up
-        # This handles moving the code between 'test.py' and 'components/puzzle/mirror_game.py'
-        possible_paths = [
-            os.path.join(current_dir, 'assets', 'mirror.png'), # If assets is in the same folder
-            os.path.join(current_dir, '..', 'assets', 'mirror.png'), # If assets is one folder up
-            os.path.join(current_dir, '..', '..', 'assets', 'mirror.png') # If assets is two folders up
-        ]
-        
-        original_img = None
-        for path in possible_paths:
-            if os.path.exists(path):
-                try:
-                    original_img = pygame.image.load(path).convert_alpha()
-                    print(f"Successfully loaded mirror from: {path}")
-                    break
-                except:
-                    continue
+        self.brush_size = int(BRUSH_SIZE[difficulty] * target_scale())
+        self.last_pos = None
+        self.frames_since_check = 0
 
+        original_img = load_image("mirror.png")
         if original_img:
             w, h = original_img.get_size()
             scale_factor = (HEIGHT * 0.85) / h
             self.mirror_img = pygame.transform.scale(original_img, (int(w * scale_factor), int(HEIGHT * 0.85)))
         else:
-            # Fallback if image still can't be found
-            print("Warning: Could not find assets/mirror.png. Check folder structure.")
+            # Fallback if image can't be found
             self.mirror_img = pygame.Surface((400, 850))
             self.mirror_img.fill((180, 180, 180))
 
@@ -54,7 +41,11 @@ class MirrorRoom:
         # --- DIRT LAYER ---
         self.dirt_layer = pygame.Surface(self.rect.size, pygame.SRCALPHA)
         self.create_restricted_dirt()
-        self.toggle_rect = pygame.Rect(20, 20, 160, 40)
+        self.start_dirt = max(1, pygame.mask.from_surface(self.dirt_layer).count())
+        self.dirt_left = self.start_dirt
+
+        self.brush = pygame.Surface((self.brush_size*2, self.brush_size*2), pygame.SRCALPHA)
+        pygame.draw.circle(self.brush, (0, 0, 0, 150), (self.brush_size, self.brush_size), self.brush_size)
 
     def create_restricted_dirt(self):
         self.dirt_layer.fill((0, 0, 0, 0))
@@ -64,7 +55,7 @@ class MirrorRoom:
         max_y = self.rect.height - MARGIN_1_5_INCH
 
         if max_x > min_x and max_y > min_y:
-            for _ in range(10):
+            for _ in range(SMUDGES[self.difficulty]):
                 x = random.randint(min_x, max_x)
                 y = random.randint(min_y, max_y)
                 size = random.randint(40, 70)
@@ -73,59 +64,68 @@ class MirrorRoom:
                     if alpha < 0: alpha = 0
                     pygame.draw.circle(self.dirt_layer, (35, 30, 25, alpha), (x, y), r)
 
-    def handle_input(self, event):
-        if event.type == pygame.MOUSEBUTTONDOWN:
-            if self.toggle_rect.collidepoint(event.pos):
-                self.device = "iPad" if self.device == "Computer" else "Computer"
-                self.brush_size = 50 if self.device == "iPad" else 25
+    def handle_event(self, event):
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.last_pos = None
 
-    def update(self):
-        if self.game_cleared: return
-        if pygame.mouse.get_pressed()[0]:
-            mx, my = pygame.mouse.get_pos()
+    def scrub(self, pos):
+        lx, ly = pos[0] - self.rect.x, pos[1] - self.rect.y
+        self.dirt_layer.blit(self.brush, (lx-self.brush_size, ly-self.brush_size),
+                             special_flags=pygame.BLEND_RGBA_SUB)
+
+    def update(self, dt):
+        if self.game_cleared:
+            return
+        if pointer.down:
+            mx, my = pointer.pos
             if self.rect.collidepoint(mx, my):
-                lx, ly = mx - self.rect.x, my - self.rect.y
-                brush = pygame.Surface((self.brush_size*2, self.brush_size*2), pygame.SRCALPHA)
-                pygame.draw.circle(brush, (0,0,0,150), (self.brush_size, self.brush_size), self.brush_size)
-                self.dirt_layer.blit(brush, (lx-self.brush_size, ly-self.brush_size), special_flags=pygame.BLEND_RGBA_SUB)
-                
-                # Zero-pixel tolerance check
-                if pygame.mask.from_surface(self.dirt_layer).count() == 0:
-                    self.game_cleared = True
+                # Fill in the gaps between frames so fast strokes still clean
+                if self.last_pos is not None:
+                    dx, dy = mx - self.last_pos[0], my - self.last_pos[1]
+                    steps = int(math.hypot(dx, dy) // max(4, self.brush_size // 2))
+                    for s in range(1, steps + 1):
+                        t = s / (steps + 1)
+                        self.scrub((self.last_pos[0] + dx * t, self.last_pos[1] + dy * t))
+                self.scrub((mx, my))
+                self.last_pos = (mx, my)
 
-    def draw(self):
-        self.screen.fill((15, 15, 20))
-        self.screen.blit(self.mirror_img, self.rect)
-        self.screen.blit(self.dirt_layer, self.rect)
-        
-        # Toggle UI
-        pygame.draw.rect(self.screen, (45, 45, 50), self.toggle_rect, border_radius=10)
-        font = pygame.font.SysFont(None, 24)
-        mode_text = font.render(f"Mode: {self.device}", True, (255, 255, 255))
-        self.screen.blit(mode_text, (self.toggle_rect.x + 15, self.toggle_rect.y + 10))
+                self.frames_since_check += 1
+                if self.frames_since_check >= 4:
+                    self.frames_since_check = 0
+                    self.dirt_left = pygame.mask.from_surface(self.dirt_layer).count()
+                    # Zero-pixel tolerance check
+                    if self.dirt_left == 0:
+                        self.game_cleared = True
+                        self.won = True
+            else:
+                self.last_pos = None
+        else:
+            self.last_pos = None
+            if self.frames_since_check:
+                self.frames_since_check = 0
+                self.dirt_left = pygame.mask.from_surface(self.dirt_layer).count()
+                if self.dirt_left == 0:
+                    self.game_cleared = True
+                    self.won = True
+
+    def draw(self, surf):
+        surf.fill((15, 15, 20))
+        surf.blit(self.mirror_img, self.rect)
+        surf.blit(self.dirt_layer, self.rect)
+
+        clean = int(100 * (1 - self.dirt_left / self.start_dirt))   # only 100 when spotless
+        if not self.game_cleared:
+            txt = font(28, bold=True).render(f"Clean: {clean}%", True, (220, 220, 230))
+            surf.blit(txt, txt.get_rect(midtop=(WIDTH // 2, 22)))
 
         if self.game_cleared:
             overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             overlay.fill((0, 0, 0, 180))
-            self.screen.blit(overlay, (0,0))
-            big_font = pygame.font.SysFont(None, 120)
-            done_text = big_font.render("DONE!", True, (0, 255, 127))
-            self.screen.blit(done_text, done_text.get_rect(center=(WIDTH//2, HEIGHT//2)))
+            surf.blit(overlay, (0, 0))
+            done_text = font(120, bold=True).render("DONE!", True, (0, 255, 127))
+            surf.blit(done_text, done_text.get_rect(center=(WIDTH//2, HEIGHT//2)))
 
-def main():
-    pygame.init()
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
-    clock = pygame.time.Clock()
-    room = MirrorRoom(screen)
-    while True:
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT: pygame.quit(); sys.exit()
-            room.handle_input(event)
-        room.update()
-        room.draw()
-        pygame.display.flip()
-        clock.tick(FPS)
 
 if __name__ == "__main__":
-    main()
-    
+    from general.minigame import play_standalone
+    play_standalone("mirror")
